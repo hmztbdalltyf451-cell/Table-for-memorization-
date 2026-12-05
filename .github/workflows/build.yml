@@ -1,4 +1,4 @@
-name: Build APK
+name: Build APK 2
 
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
           mkdir -p /tmp/keep/lib
           cp pubspec.yaml /tmp/keep/pubspec.yaml
           cp lib/main.dart /tmp/keep/lib/main.dart
-          flutter create --org com.jessy --project-name guard --platforms android .
+          flutter create --org com.jessy2 --project-name guard --platforms android .
           cp /tmp/keep/pubspec.yaml pubspec.yaml
           cp /tmp/keep/lib/main.dart lib/main.dart
           rm -rf test
@@ -33,7 +33,7 @@ jobs:
       - name: Write native Android code
         run: |
           D=android/app/src/main
-          K=$D/kotlin/com/jessy/guard
+          K=$D/kotlin/com/jessy2/guard
           mkdir -p $K $D/res/xml $D/res/values
           rm -f $K/MainActivity.kt
 
@@ -94,7 +94,7 @@ jobs:
               </queries>
 
               <application
-                  android:label="حارس الدراسة"
+                  android:label="حارس الدراسة 2"
                   android:icon="@mipmap/ic_launcher"
                   android:allowBackup="false">
 
@@ -135,7 +135,7 @@ jobs:
                   <service
                       android:name=".GuardService"
                       android:exported="true"
-                      android:label="حارس الدراسة"
+                      android:label="حارس الدراسة 2"
                       android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
                       <intent-filter>
                           <action android:name="android.accessibilityservice.AccessibilityService"/>
@@ -177,7 +177,7 @@ jobs:
           EOF
 
           cat > $K/MainActivity.kt <<'EOF'
-          package com.jessy.guard
+          package com.jessy2.guard
 
           import android.app.NotificationManager
           import android.app.admin.DevicePolicyManager
@@ -347,7 +347,7 @@ jobs:
           EOF
 
           cat > $K/Guard.kt <<'EOF'
-          package com.jessy.guard
+          package com.jessy2.guard
 
           import android.accessibilityservice.AccessibilityService
           import android.app.Activity
@@ -907,5 +907,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: study-guard-apk
+          name: study-guard-apk-2
           path: build/app/outputs/flutter-apk/app-release.apk
