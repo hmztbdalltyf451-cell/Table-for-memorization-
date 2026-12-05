@@ -1,0 +1,911 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Generate Android project
+        run: |
+          mkdir -p /tmp/keep/lib
+          cp pubspec.yaml /tmp/keep/pubspec.yaml
+          cp lib/main.dart /tmp/keep/lib/main.dart
+          flutter create --org com.jessy --project-name guard --platforms android .
+          cp /tmp/keep/pubspec.yaml pubspec.yaml
+          cp /tmp/keep/lib/main.dart lib/main.dart
+          rm -rf test
+
+      - name: Write native Android code
+        run: |
+          D=android/app/src/main
+          K=$D/kotlin/com/jessy/guard
+          mkdir -p $K $D/res/xml $D/res/values
+          rm -f $K/MainActivity.kt
+
+          cat > android/app/lint.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <lint>
+              <issue id="NewApi" severity="ignore"/>
+              <issue id="MissingPermission" severity="ignore"/>
+              <issue id="ProtectedPermissions" severity="ignore"/>
+              <issue id="ExportedReceiver" severity="ignore"/>
+          </lint>
+          EOF
+
+          cat > $D/res/values/guard.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="guard_desc">حارس الدراسة يمنع التطبيقات المشتتة أثناء وقت المذاكرة</string>
+          </resources>
+          EOF
+
+          cat > $D/res/xml/guard_acc.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault"
+              android:canRetrieveWindowContent="true"
+              android:notificationTimeout="100"
+              android:description="@string/guard_desc" />
+          EOF
+
+          cat > $D/res/xml/device_admin.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-policies />
+          </device-admin>
+          EOF
+
+          cat > $D/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+              <uses-permission android:name="android.permission.VIBRATE"/>
+              <uses-permission android:name="android.permission.WAKE_LOCK"/>
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+              <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES"/>
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN"/>
+                      <category android:name="android.intent.category.LAUNCHER"/>
+                  </intent>
+              </queries>
+
+              <application
+                  android:label="حارس الدراسة"
+                  android:icon="@mipmap/ic_launcher"
+                  android:allowBackup="false">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTop"
+                      android:theme="@style/LaunchTheme"
+                      android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+                      android:hardwareAccelerated="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <meta-data
+                          android:name="io.flutter.embedding.android.NormalTheme"
+                          android:resource="@style/NormalTheme"/>
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+
+                  <activity
+                      android:name=".StudyActivity"
+                      android:exported="false"
+                      android:launchMode="singleTask"
+                      android:excludeFromRecents="true"
+                      android:showWhenLocked="true"
+                      android:turnScreenOn="true"
+                      android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"/>
+
+                  <activity
+                      android:name=".BlockActivity"
+                      android:exported="false"
+                      android:launchMode="singleTask"
+                      android:excludeFromRecents="true"
+                      android:showWhenLocked="true"
+                      android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"/>
+
+                  <service
+                      android:name=".GuardService"
+                      android:exported="true"
+                      android:label="حارس الدراسة"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService"/>
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/guard_acc"/>
+                  </service>
+
+                  <service
+                      android:name=".MusicService"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaPlayback"/>
+
+                  <receiver android:name=".AlarmReceiver" android:exported="false"/>
+
+                  <receiver android:name=".BootReceiver" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                      </intent-filter>
+                  </receiver>
+
+                  <receiver
+                      android:name=".AdminReceiver"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_DEVICE_ADMIN">
+                      <meta-data
+                          android:name="android.app.device_admin"
+                          android:resource="@xml/device_admin"/>
+                      <intent-filter>
+                          <action android:name="android.app.action.DEVICE_ADMIN_ENABLED"/>
+                      </intent-filter>
+                  </receiver>
+
+                  <meta-data android:name="flutterEmbedding" android:value="2"/>
+              </application>
+          </manifest>
+          EOF
+
+          cat > $K/MainActivity.kt <<'EOF'
+          package com.jessy.guard
+
+          import android.app.NotificationManager
+          import android.app.admin.DevicePolicyManager
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Build
+          import android.os.PowerManager
+          import android.provider.OpenableColumns
+          import android.provider.Settings
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+          import java.io.File
+
+          class MainActivity : FlutterActivity() {
+              private var pending: MethodChannel.Result? = null
+
+              private fun status(): Map<String, Boolean> {
+                  val s = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+                  val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                  val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                  val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  return mapOf(
+                      "acc" to s.contains(packageName + "/"),
+                      "ovl" to (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)),
+                      "ntf" to (Build.VERSION.SDK_INT < 24 || nm.areNotificationsEnabled()),
+                      "adm" to dpm.isAdminActive(ComponentName(this, AdminReceiver::class.java)),
+                      "bat" to (Build.VERSION.SDK_INT < 23 || pm.isIgnoringBatteryOptimizations(packageName))
+                  )
+              }
+
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guard").setMethodCallHandler { call, res ->
+                      try {
+                          when (call.method) {
+                              "status" -> res.success(status())
+                              "openAcc" -> {
+                                  startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                  res.success(true)
+                              }
+                              "openOvl" -> {
+                                  if (Build.VERSION.SDK_INT >= 23) {
+                                      startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + packageName)))
+                                  }
+                                  res.success(true)
+                              }
+                              "askNtf" -> {
+                                  val n = G.p(this).getInt("ntfTry", 0)
+                                  G.p(this).edit().putInt("ntfTry", n + 1).apply()
+                                  if (Build.VERSION.SDK_INT >= 33 && n == 0) {
+                                      requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+                                  } else if (Build.VERSION.SDK_INT >= 26) {
+                                      startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                                  }
+                                  res.success(true)
+                              }
+                              "askAdm" -> {
+                                  val i = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                                  i.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, ComponentName(this, AdminReceiver::class.java))
+                                  i.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "تفعيل هذا الخيار يمنع حذف حارس الدراسة أثناء وقت المذاكرة")
+                                  startActivity(i)
+                                  res.success(true)
+                              }
+                              "askBat" -> {
+                                  if (Build.VERSION.SDK_INT >= 23) {
+                                      startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + packageName)))
+                                  }
+                                  res.success(true)
+                              }
+                              "load" -> {
+                                  val p = G.p(this)
+                                  res.success(
+                                      mapOf(
+                                          "sched" to p.getString("sched", null),
+                                          "blocked" to p.getString("blocked", null),
+                                          "musicName" to p.getString("musicName", ""),
+                                          "musicOn" to p.getBoolean("musicOn", false)
+                                      )
+                                  )
+                              }
+                              "save" -> {
+                                  val e = G.p(this).edit()
+                                  call.argument<String>("sched")?.let { e.putString("sched", it) }
+                                  call.argument<String>("blocked")?.let { e.putString("blocked", it) }
+                                  call.argument<Boolean>("musicOn")?.let { e.putBoolean("musicOn", it) }
+                                  e.apply()
+                                  G.scheduleAll(this)
+                                  res.success(true)
+                              }
+                              "apps" -> {
+                                  val pm = packageManager
+                                  val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                                  val l = pm.queryIntentActivities(i, 0)
+                                      .map { mapOf("pkg" to it.activityInfo.packageName, "name" to it.loadLabel(pm).toString()) }
+                                      .filter { it["pkg"] != packageName }
+                                      .distinctBy { it["pkg"] }
+                                      .sortedBy { it["name"] }
+                                  res.success(l)
+                              }
+                              "pickMusic" -> {
+                                  pending = res
+                                  val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                  i.addCategory(Intent.CATEGORY_OPENABLE)
+                                  i.type = "audio/*"
+                                  startActivityForResult(i, 77)
+                              }
+                              "testStudy" -> {
+                                  startActivity(
+                                      Intent(this, StudyActivity::class.java)
+                                          .putExtra("subject", "تجربة: الفلسفة")
+                                          .putExtra("task", "اكتب هنا ما ستحفظه")
+                                          .putExtra("end", -1)
+                                  )
+                                  res.success(true)
+                              }
+                              "testBlock" -> {
+                                  startActivity(Intent(this, BlockActivity::class.java).putExtra("test", true))
+                                  res.success(true)
+                              }
+                              "musicTest" -> {
+                                  G.startMusic(this, true)
+                                  res.success(true)
+                              }
+                              "musicStop" -> {
+                                  G.stopMusic(this)
+                                  res.success(true)
+                              }
+                              else -> res.notImplemented()
+                          }
+                      } catch (e: Exception) {
+                          res.error("ERR", e.toString(), null)
+                      }
+                  }
+              }
+
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == 77) {
+                      val r = pending
+                      pending = null
+                      val uri = data?.data
+                      if (resultCode == RESULT_OK && uri != null) {
+                          try {
+                              var name = "music"
+                              contentResolver.query(uri, null, null, null, null)?.use {
+                                  if (it.moveToFirst()) {
+                                      val ix = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                      if (ix >= 0) name = it.getString(ix)
+                                  }
+                              }
+                              val f = File(filesDir, "music.bin")
+                              contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+                              G.p(this).edit().putString("music", f.absolutePath).putString("musicName", name).apply()
+                              r?.success(name)
+                          } catch (e: Exception) {
+                              r?.success(null)
+                          }
+                      } else {
+                          r?.success(null)
+                      }
+                  }
+              }
+          }
+          EOF
+
+          cat > $K/Guard.kt <<'EOF'
+          package com.jessy.guard
+
+          import android.accessibilityservice.AccessibilityService
+          import android.app.Activity
+          import android.app.ActivityManager
+          import android.app.AlarmManager
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.app.admin.DeviceAdminReceiver
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.media.AudioAttributes
+          import android.media.MediaPlayer
+          import android.media.RingtoneManager
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.os.Vibrator
+          import android.view.Gravity
+          import android.view.View
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import org.json.JSONArray
+          import java.io.File
+          import java.util.Calendar
+
+          data class S(val id: String, val dow: Int, val start: Int, val end: Int, val type: String, val subject: String, val task: String)
+
+          object G {
+              fun p(c: Context) = c.getSharedPreferences("g", 0)
+
+              fun sessions(c: Context): List<S> {
+                  val out = ArrayList<S>()
+                  try {
+                      val a = JSONArray(p(c).getString("sched", "[]"))
+                      for (i in 0 until a.length()) {
+                          val o = a.getJSONObject(i)
+                          out.add(S(o.getString("id"), o.getInt("dow"), o.getInt("start"), o.getInt("end"), o.getString("type"), o.optString("subject"), o.optString("task")))
+                      }
+                  } catch (e: Exception) {
+                  }
+                  return out
+              }
+
+              fun blocked(c: Context): Set<String> {
+                  val r = HashSet<String>()
+                  try {
+                      val a = JSONArray(p(c).getString("blocked", "[]"))
+                      for (i in 0 until a.length()) r.add(a.getString(i))
+                  } catch (e: Exception) {
+                  }
+                  return r
+              }
+
+              fun nowMin(): Int {
+                  val n = Calendar.getInstance()
+                  return n.get(Calendar.HOUR_OF_DAY) * 60 + n.get(Calendar.MINUTE)
+              }
+
+              fun dow(): Int = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+
+              fun current(c: Context): S? {
+                  val d = dow()
+                  val m = nowMin()
+                  return sessions(c).firstOrNull { it.type == "study" && it.dow == d && m >= it.start && m < it.end }
+              }
+
+              fun secsTo(min: Int): Long {
+                  val n = Calendar.getInstance()
+                  val now = n.get(Calendar.HOUR_OF_DAY) * 3600L + n.get(Calendar.MINUTE) * 60L + n.get(Calendar.SECOND)
+                  return Math.max(0L, min * 60L - now)
+              }
+
+              fun leftToday(c: Context): Long {
+                  val d = dow()
+                  val m = nowMin()
+                  var t = 0L
+                  for (s in sessions(c)) {
+                      if (s.type == "study" && s.dow == d && s.end > m) {
+                          t += if (s.start <= m) secsTo(s.end) else (s.end - s.start) * 60L
+                      }
+                  }
+                  return t
+              }
+
+              fun fmt(sec: Long): String {
+                  val h = sec / 3600
+                  val m = (sec % 3600) / 60
+                  val s = sec % 60
+                  return String.format("%d:%02d:%02d", h, m, s)
+              }
+
+              fun imm(): Int = if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
+
+              fun nextTime(dow: Int, min: Int): Long {
+                  val c = Calendar.getInstance()
+                  val diff = (dow - c.get(Calendar.DAY_OF_WEEK) + 7) % 7
+                  c.add(Calendar.DAY_OF_YEAR, diff)
+                  c.set(Calendar.HOUR_OF_DAY, min / 60)
+                  c.set(Calendar.MINUTE, min % 60)
+                  c.set(Calendar.SECOND, 0)
+                  c.set(Calendar.MILLISECOND, 0)
+                  if (c.timeInMillis <= System.currentTimeMillis() + 1000) c.add(Calendar.DAY_OF_YEAR, 7)
+                  return c.timeInMillis
+              }
+
+              fun pi(c: Context, code: Int, id: String): PendingIntent {
+                  val i = Intent(c, AlarmReceiver::class.java).putExtra("id", id).putExtra("code", code)
+                  return PendingIntent.getBroadcast(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT or imm())
+              }
+
+              fun setAlarm(c: Context, code: Int, id: String, t: Long) {
+                  val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                  val show = PendingIntent.getActivity(c, 9000, Intent(c, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or imm())
+                  am.setAlarmClock(AlarmManager.AlarmClockInfo(t, show), pi(c, code, id))
+              }
+
+              fun scheduleAll(c: Context) {
+                  val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                  val old = p(c).getString("aids", "") ?: ""
+                  for (x in old.split(",")) {
+                      if (x.isNotEmpty()) am.cancel(pi(c, x.toInt(), ""))
+                  }
+                  val ids = StringBuilder()
+                  for ((i, s) in sessions(c).withIndex()) {
+                      if (s.type == "inst") continue
+                      setAlarm(c, i, s.id, nextTime(s.dow, s.start))
+                      ids.append(i).append(",")
+                  }
+                  p(c).edit().putString("aids", ids.toString()).apply()
+              }
+
+              fun channel(c: Context, id: String, name: String, imp: Int) {
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                      nm.createNotificationChannel(NotificationChannel(id, name, imp))
+                  }
+              }
+
+              fun builder(c: Context, ch: String): Notification.Builder {
+                  return if (Build.VERSION.SDK_INT >= 26) Notification.Builder(c, ch) else Notification.Builder(c)
+              }
+
+              fun notif(c: Context, id: Int, title: String, text: String, full: PendingIntent?) {
+                  channel(c, "g", "حارس الدراسة", NotificationManager.IMPORTANCE_HIGH)
+                  val b = builder(c, "g")
+                  b.setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                  b.setContentTitle(title)
+                  b.setContentText(text)
+                  b.setAutoCancel(true)
+                  if (full != null) {
+                      b.setFullScreenIntent(full, true)
+                      b.setCategory(Notification.CATEGORY_ALARM)
+                  }
+                  val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  nm.notify(id, b.build())
+              }
+
+              fun startMusic(c: Context, force: Boolean) {
+                  if (!force && !p(c).getBoolean("musicOn", false)) return
+                  try {
+                      val i = Intent(c, MusicService::class.java).putExtra("test", force)
+                      if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
+                  } catch (e: Exception) {
+                  }
+              }
+
+              fun stopMusic(c: Context) {
+                  try {
+                      c.stopService(Intent(c, MusicService::class.java))
+                  } catch (e: Exception) {
+                  }
+              }
+
+              fun btn(c: Context, t: String): Button {
+                  val b = Button(c)
+                  b.text = t
+                  b.setTextColor(0xFFF5E6D3.toInt())
+                  b.textSize = 20f
+                  b.typeface = Typeface.DEFAULT_BOLD
+                  val d = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF4E342E.toInt(), 0xFF2D1B17.toInt()))
+                  d.cornerRadius = 8f
+                  d.setStroke(4, 0xFFB8860B.toInt())
+                  b.background = d
+                  b.setPadding(60, 30, 60, 30)
+                  return b
+              }
+
+              fun tv(c: Context, t: String, sz: Float, col: Int, bold: Boolean): TextView {
+                  val v = TextView(c)
+                  v.text = t
+                  v.textSize = sz
+                  v.setTextColor(col)
+                  v.gravity = Gravity.CENTER
+                  if (bold) v.typeface = Typeface.DEFAULT_BOLD
+                  v.setPadding(0, 20, 0, 20)
+                  return v
+              }
+          }
+
+          class AlarmReceiver : BroadcastReceiver() {
+              override fun onReceive(c: Context, i: Intent) {
+                  val id = i.getStringExtra("id") ?: return
+                  val code = i.getIntExtra("code", 0)
+                  val s = G.sessions(c).firstOrNull { it.id == id } ?: return
+                  G.setAlarm(c, code, id, G.nextTime(s.dow, s.start))
+                  when (s.type) {
+                      "study" -> {
+                          val si = Intent(c, StudyActivity::class.java)
+                              .putExtra("subject", if (s.subject.isEmpty()) "مذاكرة" else s.subject)
+                              .putExtra("task", s.task)
+                              .putExtra("end", s.end)
+                              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          val full = PendingIntent.getActivity(c, 5000 + code, si, PendingIntent.FLAG_UPDATE_CURRENT or G.imm())
+                          G.notif(c, 100, "حان وقت الدراسة", s.subject, full)
+                          try {
+                              c.startActivity(si)
+                          } catch (e: Exception) {
+                          }
+                      }
+                      "rest" -> G.notif(c, 101, "وقت الراحة", s.subject, null)
+                      "off" -> G.notif(c, 102, "عطلة", "لا مذاكرة الآن. استمتع بوقتك", null)
+                  }
+              }
+          }
+
+          class BootReceiver : BroadcastReceiver() {
+              override fun onReceive(c: Context, i: Intent) {
+                  G.scheduleAll(c)
+              }
+          }
+
+          class AdminReceiver : DeviceAdminReceiver()
+
+          class StudyActivity : Activity() {
+              private var mp: MediaPlayer? = null
+              private var vib: Vibrator? = null
+              private val h = Handler(Looper.getMainLooper())
+              private var endMin = -1
+              private var timer: TextView? = null
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  if (Build.VERSION.SDK_INT >= 27) {
+                      setShowWhenLocked(true)
+                      setTurnScreenOn(true)
+                  } else {
+                      window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+                  }
+                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  val subject = intent.getStringExtra("subject") ?: "مذاكرة"
+                  val task = intent.getStringExtra("task") ?: ""
+                  endMin = intent.getIntExtra("end", -1)
+                  val l = LinearLayout(this)
+                  l.orientation = LinearLayout.VERTICAL
+                  l.gravity = Gravity.CENTER
+                  l.setBackgroundColor(Color.BLACK)
+                  l.setPadding(48, 48, 48, 48)
+                  l.layoutDirection = View.LAYOUT_DIRECTION_RTL
+                  l.addView(G.tv(this, "حان وقت الدراسة", 34f, 0xFFC5A059.toInt(), true))
+                  l.addView(G.tv(this, subject, 52f, Color.WHITE, true))
+                  if (task.isNotEmpty()) l.addView(G.tv(this, "احفظ: " + task, 26f, 0xFFF5E6D3.toInt(), false))
+                  val t = G.tv(this, "", 30f, 0xFFD48817.toInt(), true)
+                  timer = t
+                  l.addView(t)
+                  val bt = G.btn(this, "ابدأ المذاكرة")
+                  bt.setOnClickListener {
+                      stopRing()
+                      G.startMusic(this, false)
+                      finish()
+                  }
+                  l.addView(bt)
+                  setContentView(l)
+                  startRing()
+                  h.postDelayed({ stopRing() }, 90000)
+                  tick()
+              }
+
+              private fun startRing() {
+                  try {
+                      val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                          ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                      val m = MediaPlayer()
+                      m.setAudioAttributes(
+                          AudioAttributes.Builder()
+                              .setUsage(AudioAttributes.USAGE_ALARM)
+                              .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                              .build()
+                      )
+                      m.setDataSource(this, uri)
+                      m.isLooping = true
+                      m.prepare()
+                      m.start()
+                      mp = m
+                  } catch (e: Exception) {
+                  }
+                  try {
+                      val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                      v.vibrate(longArrayOf(0, 600, 400), 0)
+                      vib = v
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private fun stopRing() {
+                  try {
+                      mp?.stop()
+                      mp?.release()
+                  } catch (e: Exception) {
+                  }
+                  mp = null
+                  try {
+                      vib?.cancel()
+                  } catch (e: Exception) {
+                  }
+                  vib = null
+              }
+
+              private fun tick() {
+                  if (endMin >= 0) {
+                      timer?.text = "المتبقي: " + G.fmt(G.secsTo(endMin))
+                  }
+                  h.postDelayed({ tick() }, 1000)
+              }
+
+              override fun onBackPressed() {
+              }
+
+              override fun onDestroy() {
+                  stopRing()
+                  h.removeCallbacksAndMessages(null)
+                  super.onDestroy()
+              }
+          }
+
+          class BlockActivity : Activity() {
+              private val h = Handler(Looper.getMainLooper())
+              private var t2: TextView? = null
+              private var t3: TextView? = null
+              private var t4: TextView? = null
+              private var test = false
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  if (Build.VERSION.SDK_INT >= 27) {
+                      setShowWhenLocked(true)
+                  } else {
+                      window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+                  }
+                  test = intent.getBooleanExtra("test", false)
+                  val l = LinearLayout(this)
+                  l.orientation = LinearLayout.VERTICAL
+                  l.gravity = Gravity.CENTER
+                  l.setBackgroundColor(0xFF1A0F0D.toInt())
+                  l.setPadding(48, 48, 48, 48)
+                  l.layoutDirection = View.LAYOUT_DIRECTION_RTL
+                  l.addView(G.tv(this, "ممنوع الدخول", 44f, 0xFFD48817.toInt(), true))
+                  l.addView(G.tv(this, "كمل دراستك", 30f, 0xFFF5E6D3.toInt(), true))
+                  t4 = G.tv(this, "", 24f, 0xFFC5A059.toInt(), true)
+                  l.addView(t4)
+                  t2 = G.tv(this, "", 26f, Color.WHITE, false)
+                  l.addView(t2)
+                  t3 = G.tv(this, "", 26f, Color.WHITE, false)
+                  l.addView(t3)
+                  val bt = G.btn(this, "العودة للمذاكرة")
+                  bt.setOnClickListener { goHome() }
+                  l.addView(bt)
+                  setContentView(l)
+                  tick()
+              }
+
+              private fun goHome() {
+                  val i = Intent(Intent.ACTION_MAIN)
+                  i.addCategory(Intent.CATEGORY_HOME)
+                  i.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                  startActivity(i)
+                  finish()
+              }
+
+              private fun tick() {
+                  val s = G.current(this)
+                  if (s == null && !test) {
+                      finish()
+                      return
+                  }
+                  if (s != null) {
+                      t4?.text = "المادة الحالية: " + s.subject
+                      t2?.text = "المتبقي في هذه الحصة: " + G.fmt(G.secsTo(s.end))
+                      t3?.text = "المتبقي من حصص اليوم: " + G.fmt(G.leftToday(this))
+                  } else {
+                      t4?.text = "تجربة"
+                      t2?.text = "المتبقي في هذه الحصة: 0:45:00"
+                      t3?.text = "المتبقي من حصص اليوم: 3:30:00"
+                  }
+                  h.postDelayed({ tick() }, 1000)
+              }
+
+              override fun onBackPressed() {
+                  goHome()
+              }
+
+              override fun onDestroy() {
+                  h.removeCallbacksAndMessages(null)
+                  super.onDestroy()
+              }
+          }
+
+          class MusicService : Service() {
+              private var mp: MediaPlayer? = null
+              private val h = Handler(Looper.getMainLooper())
+              private var test = false
+              private val chk = object : Runnable {
+                  override fun run() {
+                      if (!test && G.current(this@MusicService) == null) {
+                          stopSelf()
+                      } else {
+                          h.postDelayed(this, 20000)
+                      }
+                  }
+              }
+
+              override fun onBind(i: Intent?): IBinder? = null
+
+              override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
+                  G.channel(this, "m", "الموسيقى", NotificationManager.IMPORTANCE_LOW)
+                  val n = G.builder(this, "m")
+                      .setSmallIcon(android.R.drawable.ic_media_play)
+                      .setContentTitle("حارس الدراسة")
+                      .setContentText("الموسيقى تعمل أثناء المذاكرة")
+                      .build()
+                  if (Build.VERSION.SDK_INT >= 29) {
+                      startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                  } else {
+                      startForeground(7, n)
+                  }
+                  test = i?.getBooleanExtra("test", false) ?: false
+                  val path = G.p(this).getString("music", "") ?: ""
+                  try {
+                      mp?.release()
+                      mp = null
+                      if (path.isNotEmpty() && File(path).exists()) {
+                          val m = MediaPlayer()
+                          m.setDataSource(path)
+                          m.isLooping = true
+                          m.prepare()
+                          m.start()
+                          mp = m
+                      }
+                  } catch (e: Exception) {
+                  }
+                  h.removeCallbacks(chk)
+                  h.postDelayed(chk, 20000)
+                  return START_NOT_STICKY
+              }
+
+              override fun onDestroy() {
+                  h.removeCallbacksAndMessages(null)
+                  try {
+                      mp?.stop()
+                  } catch (e: Exception) {
+                  }
+                  mp?.release()
+                  mp = null
+                  super.onDestroy()
+              }
+          }
+
+          class GuardService : AccessibilityService() {
+              private val h = Handler(Looper.getMainLooper())
+              private var last = 0L
+              private val settingsPk = setOf(
+                  "com.android.settings",
+                  "com.google.android.packageinstaller",
+                  "com.android.packageinstaller",
+                  "com.samsung.android.packageinstaller",
+                  "com.android.permissioncontroller",
+                  "com.google.android.permissioncontroller",
+                  "com.miui.securitycenter"
+              )
+              private val tickR = object : Runnable {
+                  override fun run() {
+                      try {
+                          guard(rootInActiveWindow?.packageName?.toString())
+                      } catch (e: Exception) {
+                      }
+                      h.postDelayed(this, 1500)
+                  }
+              }
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  h.post(tickR)
+              }
+
+              override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+                  if (e != null && e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                      guard(e.packageName?.toString())
+                  }
+              }
+
+              override fun onInterrupt() {
+              }
+
+              override fun onDestroy() {
+                  h.removeCallbacksAndMessages(null)
+                  super.onDestroy()
+              }
+
+              private fun guard(pk: String?) {
+                  if (pk == null || pk == packageName) return
+                  if (G.current(this) == null) return
+                  if (G.blocked(this).contains(pk) || settingsPk.contains(pk)) kick(pk)
+              }
+
+              private fun kick(pk: String) {
+                  val now = System.currentTimeMillis()
+                  if (now - last < 1200) return
+                  last = now
+                  performGlobalAction(GLOBAL_ACTION_HOME)
+                  h.postDelayed({
+                      try {
+                          startActivity(
+                              Intent(this, BlockActivity::class.java)
+                                  .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                          )
+                      } catch (e: Exception) {
+                      }
+                  }, 250)
+                  h.postDelayed({
+                      try {
+                          (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).killBackgroundProcesses(pk)
+                      } catch (e: Exception) {
+                      }
+                  }, 1200)
+              }
+          }
+          EOF
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: study-guard-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
