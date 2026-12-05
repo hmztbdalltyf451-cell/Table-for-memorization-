@@ -23,7 +23,7 @@ const cBright = Color(0xFFFFD54F);
 const cBrass = Color(0xFFA68346);
 
 const dayOrder = [7, 1, 2, 3, 4, 5, 6];
-const dayNames = {7: 'السبت', 1: 'الأحد', 2: 'الاثنين', 3: 'الثلاثاء', 4: 'الأربعاء', 5: 'الخميس', 6: 'الجمعة'};
+const dayNames = {7: 'السبت', 1: 'الأحد', 2: 'الإثنين', 3: 'الثلاثاء', 4: 'الأربعاء', 5: 'الخميس', 6: 'الجمعة'};
 const typeNames = {'study': 'مذاكرة', 'rest': 'راحة', 'inst': 'معهد', 'off': 'عطلة'};
 
 const defBlocked = [
